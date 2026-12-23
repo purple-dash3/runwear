@@ -12,17 +12,29 @@ const precipitation=r=>r.precip??(['Rain','Snow'].includes(r.sky)?r.sky:'None');
 const wet=r=>precipitation(r)!=='None';
 const displayWeather=r=>[skyLabel[r.sky],precipitation(r)==='None'?'':precipitation(r)].filter(Boolean).join(' · ');
 const solar=r=>r.light==='Night'?0:skyValue[r.sky]===null?null:skyValue[r.sky]*timeValue[r.light];
-const handLabels={unknown:'Not recorded',comfortable:'Comfortable',cold:'Too cold',warm:'Too warm',mixed:'Changed during run'};
-// Hand evidence from legacy notes is included in the private import, not in the app.
+// Yes/No is the only glove feedback used for recommendations.
+function normalizeGloves(value){
+ if(value===true)return 'Yes';
+ if(value===false)return 'No';
+ if(value==null)return 'Not recorded';
+ if(typeof value!=='string')return null;
+ const v=value.trim().toLowerCase();
+ if(v==='yes')return 'Yes';
+ if(v==='no')return 'No';
+ if(v===''||v==='not recorded'||v==='unknown')return 'Not recorded';
+ return null;
+}
+// Discard retired fields from older backups while keeping the actual Yes/No value.
 function migrate(r){
- return {handComfort:'unknown',...r,precip:precipitation(r)};
+ const {handComfort,gloveComfort,glovePreference,...record}=r;
+ return {...record,gloves:normalizeGloves(r.gloves),precip:precipitation(r)};
 }
 const numberOrNull=x=>x===''?null:Number(x);
 const bucket=n=>n<30?'<30':n<=60?'30-60':n<=120?'60-120':'120+';
 const numericDuration=r=>Number.isFinite(r.minutes)?r.minutes:durationMid[r.duration];
-function validRun(r){return r && typeof r.id==='string' && r.id.length>0 && Number.isFinite(r.temp) && r.temp>=-70 && r.temp<=140 && Number.isFinite(r.wind)&&r.wind>=0&&r.wind<=100&&(r.gust===null||(Number.isFinite(r.gust)&&r.gust>=0&&r.gust<=150))&&(r.humidity===null||(Number.isFinite(r.humidity)&&r.humidity>=0&&r.humidity<=100))&&Object.hasOwn(skyValue,r.sky)&&Object.hasOwn(timeValue,r.light)&&Object.hasOwn(durationMid,r.duration)&&['Easy','Workout'].includes(r.intensity)&&['top','bottom','layer'].every(k=>typeof r[k]==='string'&&r[k].trim().length>0)&&typeof r.headband==='boolean'&&Object.hasOwn(ratingWeights,r.rating)&&['Not recorded','Yes','No'].includes(r.gloves)&&(!Object.hasOwn(r,'handComfort')||Object.hasOwn(handLabels,r.handComfort))&&(!Object.hasOwn(r,'precip')||['None','Rain','Snow'].includes(r.precip))&&(!Object.hasOwn(r,'glovePreference')||['wear','skip','optional'].includes(r.glovePreference))&&typeof r.note==='string';}
+function validRun(r){return r && typeof r.id==='string' && r.id.length>0 && Number.isFinite(r.temp) && r.temp>=-70 && r.temp<=140 && Number.isFinite(r.wind)&&r.wind>=0&&r.wind<=100&&(r.gust===null||(Number.isFinite(r.gust)&&r.gust>=0&&r.gust<=150))&&(r.humidity===null||(Number.isFinite(r.humidity)&&r.humidity>=0&&r.humidity<=100))&&Object.hasOwn(skyValue,r.sky)&&Object.hasOwn(timeValue,r.light)&&Object.hasOwn(durationMid,r.duration)&&['Easy','Workout'].includes(r.intensity)&&['top','bottom','layer'].every(k=>typeof r[k]==='string'&&r[k].trim().length>0)&&typeof r.headband==='boolean'&&Object.hasOwn(ratingWeights,r.rating)&&normalizeGloves(r.gloves)!==null&&(!Object.hasOwn(r,'precip')||['None','Rain','Snow'].includes(r.precip))&&typeof r.note==='string';}
 let runs=[],storageWarning='';
-try{const stored=localStorage.getItem(storeKey);if(stored){const parsed=JSON.parse(stored);if(Array.isArray(parsed)&&parsed.every(validRun)&&new Set(parsed.map(r=>r.id)).size===parsed.length)runs=parsed.map(migrate);else storageWarning='Saved data could not be loaded. Restore your private JSON backup.';}}catch(e){storageWarning='Browser storage is unavailable. Export a backup to keep changes.';}
+try{const stored=localStorage.getItem(storeKey);if(stored){const parsed=JSON.parse(stored);if(Array.isArray(parsed)&&parsed.every(validRun)&&new Set(parsed.map(r=>r.id)).size===parsed.length){runs=parsed.map(migrate);const cleaned=JSON.stringify(runs);if(cleaned!==JSON.stringify(parsed))localStorage.setItem(storeKey,cleaned);}else storageWarning='Saved data could not be loaded. Restore your private JSON backup.';}}catch(e){storageWarning='Browser storage is unavailable. Export a backup to keep changes.';}
 function save(){try{localStorage.setItem(storeKey,JSON.stringify(runs));storageWarning='Saved on this device.';}catch(e){storageWarning='Browser storage is unavailable. Export a JSON backup before closing this page.';}updateCounts();$('storageStatus').textContent=storageWarning;}
 function updateCounts(){$('count').textContent=runs.length+' logged runs';$('countHistory').textContent=runs.length+' logged runs';}
 function conditions(){return {temp:Number($('temp').value),wind:Number($('wind').value),gust:numberOrNull($('gust').value),humidity:numberOrNull($('humidity').value),sky:$('sky').value,precip:$('precip').value,light:$('light').value,minutes:Number($('duration').value),duration:bucket(Number($('duration').value)),intensity:$('intensity').value};}
@@ -48,11 +60,8 @@ function scoreParts(r,q){
 const distance=(r,q)=>Object.values(scoreParts(r,q)).reduce((a,b)=>a+b,0);
 function handDistance(r,q){const p=scoreParts(r,q);return p.Temperature+1.25*p.Wind+p.Gusts+.7*p.Sun+p.Precipitation+.15*p.Humidity+.4*p.Intensity+.35*p.Duration;}
 function handVote(r){
- if(r.glovePreference)return {wear:r.glovePreference==='wear'?1:r.glovePreference==='skip'?0:.5,weight:.75};
- if(r.handComfort==='cold')return {wear:1,weight:1};
- if(r.handComfort==='warm')return {wear:r.gloves==='Yes'?0:.5,weight:.85};
- if(r.gloves==='Not recorded')return null;
- return {wear:r.gloves==='Yes'?1:0,weight:r.handComfort==='comfortable'?1:.65};
+ if(r.gloves!=='Yes'&&r.gloves!=='No')return null;
+ return {wear:r.gloves==='Yes'?1:0,weight:1};
 }
 function recommendGloves(q,records=runs){
  const all=records.map(r=>({r,d:handDistance(r,q),v:handVote(r)})).filter(x=>x.v).sort((a,b)=>a.d-b.d);
@@ -71,7 +80,7 @@ function recommendGloves(q,records=runs){
  else if(vote!==null){value='Yes · bring along';decision='Yes';}
  else {value=coldDefault?'Yes · bring along':'Optional';decision=coldDefault?'Yes':'Not recorded';}
  if(vote===null&&coldDefault) value='Yes · bring along';
- return {value,decision,near,vote,summary:evidenceSummary+' '+(consistent?'Similar examples agree.':'Limited hand evidence; removable gloves are an easy backup.')+(vote===null?' This is a cautious default, not a learned recommendation.':'')+(near.some(n=>n.r.gloves==='Yes'&&n.r.handComfort==='cold'&&n.d<=8)?' Some similar runs had cold hands despite gloves.':'')};
+ return {value,decision,near,vote,summary:evidenceSummary+' '+(consistent?'Similar examples agree.':'Limited hand evidence; removable gloves are an easy backup.')+(vote===null?' This is a cautious default, not a learned recommendation.':'')};
 }
 function outfitKey(r){return JSON.stringify([r.top,r.bottom,r.layer,r.headband])}
 function recommend(q,records=runs){
@@ -98,8 +107,10 @@ function recommend(q,records=runs){
  return {r:ref.r,d:ref.d,near,supporting,rangeMin,rangeMax,outside,weatherSparse,strength,best,closeCompatible,supportWeight};
 }
 const fmt=r=>r.temp+'°F · '+displayWeather(r)+' · '+r.wind+' mph wind · '+(r.gust!==null?r.gust+' mph gusts · ':'')+r.light+' · '+r.intensity;
-let latest=null,latestQuery=null,editing=null;
-function matchHTML(n,chosen){let r=n.r;const ratingClass=['too-cold','too-hot','slightly-cold','slightly-warm','mixed'].includes(r.rating)?'warn':r.rating==='unknown'?'unknown':'';return '<article class="match '+(outfitKey(r)===outfitKey(chosen)?'selected':'')+'"><div><div class="temp">'+escapeHTML(r.temp)+'°</div><div class="meta">'+escapeHTML(displayWeather(r))+'</div><div class="meta">'+n.d.toFixed(1)+' distance</div></div><div><strong>'+escapeHTML(r.top+' · '+r.bottom)+'</strong><div class="meta">'+escapeHTML((r.layer==='None'?'No extra layer':r.layer)+' · '+(r.headband?'Headband':'No headband')+' · '+r.intensity+' · '+r.duration+' min')+'</div><div class="meta">'+escapeHTML(r.wind+' mph wind · '+r.light+(r.sourceRow?' · Excel row '+r.sourceRow:''))+'</div><div class="meta">'+escapeHTML('Gloves: '+r.gloves+(r.handComfort&&r.handComfort!=='unknown'?' · '+handLabels[r.handComfort]:'')+(r.glovePreference?' · note: '+r.glovePreference:''))+'</div><details class="score-detail"><summary>Distance breakdown</summary>'+Object.entries(scoreParts(r,latestQuery)).sort((a,b)=>b[1]-a[1]).map(([k,v])=>escapeHTML(k)+' '+v.toFixed(1)).join(' · ')+'</details>'+(r.note?'<div class="note">“'+escapeHTML(r.note)+'”</div>':'')+'</div><div class="rating '+ratingClass+'">'+escapeHTML(ratingLabels[r.rating])+'</div></article>'}
+const gloveDisplay=r=>r.gloves;
+const gloveEvidence=r=>gloveDisplay(r)+(r.gloveSource==='Original note'?' · from note':'');
+let latest=null,latestQuery=null,editing=null,initialGloveChoice='';
+function matchHTML(n,chosen){let r=n.r;const ratingClass=['too-cold','too-hot','slightly-cold','slightly-warm','mixed'].includes(r.rating)?'warn':r.rating==='unknown'?'unknown':'';return '<article class="match '+(outfitKey(r)===outfitKey(chosen)?'selected':'')+'"><div><div class="temp">'+escapeHTML(r.temp)+'°</div><div class="meta">'+escapeHTML(displayWeather(r))+'</div><div class="meta">'+n.d.toFixed(1)+' distance</div></div><div><strong>'+escapeHTML(r.top+' · '+r.bottom)+'</strong><div class="meta">'+escapeHTML((r.layer==='None'?'No extra layer':r.layer)+' · '+(r.headband?'Headband':'No headband')+' · '+r.intensity+' · '+r.duration+' min')+'</div><div class="meta">'+escapeHTML(r.wind+' mph wind · '+r.light+(r.sourceRow?' · Excel row '+r.sourceRow:''))+'</div><div class="meta">'+escapeHTML('Gloves: '+gloveEvidence(r))+'</div><details class="score-detail"><summary>Distance breakdown</summary>'+Object.entries(scoreParts(r,latestQuery)).sort((a,b)=>b[1]-a[1]).map(([k,v])=>escapeHTML(k)+' '+v.toFixed(1)).join(' · ')+'</details>'+(r.note?'<div class="note">“'+escapeHTML(r.note)+'”</div>':'')+'</div><div class="rating '+ratingClass+'">'+escapeHTML(ratingLabels[r.rating])+'</div></article>'}
 function renderEmptyPlan(){
  latest=null;latestQuery=null;
  $('recConditions').textContent='';
@@ -133,7 +144,7 @@ function renderPlan(){
  const hand=recommendGloves(q);
  const pieces=[['Top',r.top],['Bottom',r.bottom],['Extra layer',r.layer==='None'?'None':r.layer],['Headband',r.headband?'Yes':'No']];
  pieces.push(['Gloves',hand.value]);
- $('recBody').innerHTML='<div class="confidence '+(strength==='Limited match'?'low':'')+'">'+escapeHTML(strength)+'</div><div class="outfit">'+pieces.map(([label,value])=>'<div class="piece"><span>'+escapeHTML(label)+'</span><strong>'+escapeHTML(value)+'</strong></div>').join('')+'</div><p class="rec-note">'+escapeHTML(explanation)+'</p><p class="rec-note hand-note"><b>Gloves:</b> '+escapeHTML(hand.summary)+'</p>'+(hand.near.length?'<details class="score-detail"><summary>Glove evidence</summary>'+hand.near.map(n=>'<div class="hand-example">'+escapeHTML(n.r.temp+'°F · '+displayWeather(n.r)+' · '+n.r.wind+' mph · '+(n.r.glovePreference?'Note: '+n.r.glovePreference:(n.r.gloves+' / '+handLabels[n.r.handComfort??'unknown']))+(n.r.note?' — '+n.r.note:''))+'</div>').join('')+'</details>':'')+'<button class="primary" id="logRecommended" type="button">Log this run</button>';
+ $('recBody').innerHTML='<div class="confidence '+(strength==='Limited match'?'low':'')+'">'+escapeHTML(strength)+'</div><div class="outfit">'+pieces.map(([label,value])=>'<div class="piece"><span>'+escapeHTML(label)+'</span><strong>'+escapeHTML(value)+'</strong></div>').join('')+'</div><p class="rec-note">'+escapeHTML(explanation)+'</p><p class="rec-note hand-note"><b>Gloves:</b> '+escapeHTML(hand.summary)+'</p>'+(hand.near.length?'<details class="score-detail"><summary>Glove evidence</summary>'+hand.near.map(n=>'<div class="hand-example">'+escapeHTML(n.r.temp+'°F · '+displayWeather(n.r)+' · '+n.r.wind+' mph · '+gloveEvidence(n.r)+(n.r.note?' — '+n.r.note:''))+'</div>').join('')+'</details>':'')+'<button class="primary" id="logRecommended" type="button">Log this run</button>';
  $('logRecommended').addEventListener('click',()=>openEditor(null));
  const sameWeather=wet(q)?runs.filter(x=>precipitation(x)===precipitation(q)).map(x=>({r:x,d:distance(x,q)})).sort((a,b)=>a.d-b.d)[0]:null;
  $('matches').innerHTML=latest.near.map(n=>matchHTML(n,r)).join('')+(sameWeather&&!latest.near.some(n=>n.r.id===sameWeather.r.id)?'<div class="meta muted">Closest '+escapeHTML(precipitation(q).toLowerCase())+' reference (outside voting group)</div>'+matchHTML(sameWeather,r):'');
@@ -141,8 +152,8 @@ function renderPlan(){
 function selectView(name){const isPlan=name==='plan';$('plan').hidden=!isPlan;$('history').hidden=isPlan;$('planTab').classList.toggle('active',isPlan);$('historyTab').classList.toggle('active',!isPlan);if(!isPlan)renderHistory();}
 function renderHistory(){
  const query=$('search').value.trim().toLowerCase(),f=$('filter').value;
- const visible=[...runs].reverse().filter(r=>(f==='all'||r.rating===f)&&(!query||[r.temp,displayWeather(r),r.gloves,r.handComfort,r.top,r.bottom,r.layer,r.note,r.intensity,r.duration,ratingLabels[r.rating]].join(' ').toLowerCase().includes(query)));
- $('rows').innerHTML=visible.map(r=>'<tr><td>'+escapeHTML(r.date||('Excel row '+r.sourceRow))+'</td><td><b>'+r.temp+'°F</b> · '+escapeHTML(displayWeather(r))+'<br><span class="muted">'+escapeHTML(r.wind+' mph · '+r.intensity+' · '+r.duration+' min')+'</span></td><td>'+escapeHTML(r.top)+'</td><td>'+escapeHTML(r.bottom)+'</td><td>'+escapeHTML(r.layer)+'</td><td>'+(r.headband?'Yes':'No')+'</td><td>'+escapeHTML(r.gloves)+'<br><span class="muted">'+escapeHTML(handLabels[r.handComfort??'unknown']+(r.gloveSource==='Original note'?' · from note':'')+(r.glovePreference?' · '+r.glovePreference:''))+'</span></td><td>'+escapeHTML(ratingLabels[r.rating])+'</td><td class="note-cell">'+escapeHTML(r.note)+'</td><td><button class="link-button edit-run" type="button" data-id="'+escapeHTML(r.id)+'">Edit</button></td></tr>').join('')||'<tr><td colspan="10">No matching runs.</td></tr>';
+ const visible=[...runs].reverse().filter(r=>(f==='all'||r.rating===f)&&(!query||[r.temp,displayWeather(r),gloveDisplay(r),r.top,r.bottom,r.layer,r.note,r.intensity,r.duration,ratingLabels[r.rating]].join(' ').toLowerCase().includes(query)));
+ $('rows').innerHTML=visible.map(r=>'<tr><td>'+escapeHTML(r.date||('Excel row '+r.sourceRow))+'</td><td><b>'+r.temp+'°F</b> · '+escapeHTML(displayWeather(r))+'<br><span class="muted">'+escapeHTML(r.wind+' mph · '+r.intensity+' · '+r.duration+' min')+'</span></td><td>'+escapeHTML(r.top)+'</td><td>'+escapeHTML(r.bottom)+'</td><td>'+escapeHTML(r.layer)+'</td><td>'+(r.headband?'Yes':'No')+'</td><td>'+escapeHTML(gloveDisplay(r))+'</td><td>'+escapeHTML(ratingLabels[r.rating])+'</td><td class="note-cell">'+escapeHTML(r.note)+'</td><td><button class="link-button edit-run" type="button" data-id="'+escapeHTML(r.id)+'">Edit</button></td></tr>').join('')||'<tr><td colspan="10">No matching runs.</td></tr>';
  $('rowCount').textContent='Showing '+visible.length+' of '+runs.length+' runs.';$('storageStatus').textContent=storageWarning;
 }
 // Wardrobe choices come from local run history, not the public app code.
@@ -185,16 +196,32 @@ function setComfort(id,value){
  }
  select.value=value;
 }
+function setGloveChoice(run){
+ const select=$('editGloves');
+ select.querySelectorAll('[data-historical]').forEach(o=>o.remove());
+ initialGloveChoice=run?gloveDisplay(run):'';
+ if(initialGloveChoice==='Not recorded'){
+  const old=makeOption('Not recorded','Not recorded (historical entry)');old.dataset.historical='true';select.append(old);
+ }
+ select.value=initialGloveChoice;
+}
 function dateToday(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function openEditor(run){
  if(!run){if(!$('conditions').checkValidity()){selectView('plan');$('conditions').reportValidity();return;}renderPlan();if($('weatherError').textContent){selectView('plan');return;}}
- const r=run??{...latestQuery,top:latest?.r.top??'',bottom:latest?.r.bottom??'',layer:latest?.r.layer??'None',headband:latest?.r.headband??false,gloves:'Not recorded',handComfort:'unknown',rating:'',note:'',date:dateToday()};
+ const r=run??{...latestQuery,top:latest?.r.top??'',bottom:latest?.r.bottom??'',layer:latest?.r.layer??'None',headband:latest?.r.headband??false,gloves:'Not recorded',rating:'',note:'',date:dateToday()};
  editing={...r};$('editorTitle').textContent=run?'Edit logged run':'Log this run';
  $('editorConditions').textContent=fmt(r)+' · '+(r.minutes??r.duration)+' min';
  for(const [name,key] of garmentFields)garmentOptions(name,runs.map(x=>x[key]).concat(key==='layer'?['None']:[]),r[key]);
- $('editHeadband').value=String(r.headband);$('editGloves').value=r.gloves;setComfort('editHands',r.handComfort??'unknown');setComfort('editRating',r.rating);$('editNote').value=r.note;$('logDialog').showModal();
+ $('editHeadband').value=String(r.headband);setGloveChoice(run);setComfort('editRating',r.rating);$('editNote').value=r.note;$('logDialog').showModal();
 }
-$('editorForm').addEventListener('submit',e=>{e.preventDefault();let r={...editing,top:garmentValue('Top'),bottom:garmentValue('Bottom'),layer:garmentValue('Layer'),headband:$('editHeadband').value==='true',gloves:$('editGloves').value,handComfort:$('editHands').value,rating:$('editRating').value,note:$('editNote').value.trim(),ratingSource:'user reported'};if(r.gloves!==editing.gloves||r.handComfort!==editing.handComfort||!r.id){delete r.glovePreference;r.gloveSource='User reported';}if(!r.id)r.id=globalThis.crypto?.randomUUID?.()??('run-'+Date.now()+'-'+Math.random());if(!validRun(r)){alert('Please enter valid outfit and comfort details.');return;}let index=runs.findIndex(x=>x.id===r.id);if(index<0)runs.push(r);else runs[index]=r;save();$('logDialog').close();renderPlan();selectView('history');});
+$('editorForm').addEventListener('submit',e=>{e.preventDefault();let r={...editing,top:garmentValue('Top'),bottom:garmentValue('Bottom'),layer:garmentValue('Layer'),headband:$('editHeadband').value==='true',rating:$('editRating').value,note:$('editNote').value.trim(),ratingSource:'user reported'};
+ const choice=$('editGloves').value;
+ if(!r.id||choice!==initialGloveChoice){
+  if(!['Yes','No'].includes(choice)){alert('Please choose Yes or No for gloves.');return;}
+  // The new yes/no question records what to wear next time, not separate hand comfort.
+  r.gloves=choice;r.gloveSource='User reported';
+ }
+ if(!r.id)r.id=globalThis.crypto?.randomUUID?.()??('run-'+Date.now()+'-'+Math.random());if(!validRun(r)){alert('Please enter valid outfit and comfort details.');return;}let index=runs.findIndex(x=>x.id===r.id);if(index<0)runs.push(r);else runs[index]=r;save();$('logDialog').close();renderPlan();selectView('history');});
 function download(content,name,type){let url=URL.createObjectURL(new Blob([content],{type}));let a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const csvCell=x=>'"'+String(x??'').replaceAll('"','""')+'"';
 $('exportJSON').onclick=async()=>{
@@ -207,7 +234,7 @@ $('exportJSON').onclick=async()=>{
  }
  download(content,name,type);
 };
-$('exportCSV').onclick=()=>{const keys=['id','sourceRow','date','temp','feels','wind','gust','sky','precip','humidity','light','duration','minutes','intensity','top','bottom','layer','headband','gloves','handComfort','glovePreference','gloveSource','rating','ratingSource','note'];download([keys.join(','),...runs.map(r=>keys.map(k=>csvCell(r[k])).join(','))].join('\r\n'),'runwear-log.csv','text/csv;charset=utf-8')};
+$('exportCSV').onclick=()=>{const keys=['id','sourceRow','date','temp','feels','wind','gust','sky','precip','humidity','light','duration','minutes','intensity','top','bottom','layer','headband','gloves','gloveSource','rating','ratingSource','note'];download([keys.join(','),...runs.map(r=>keys.map(k=>csvCell(r[k])).join(','))].join('\r\n'),'runwear-log.csv','text/csv;charset=utf-8')};
 $('importJSON').onclick=()=>$('fileInput').click();
 $('fileInput').onchange=async()=>{let file=$('fileInput').files[0];if(!file)return;try{let data=JSON.parse(await file.text());if(![1,2].includes(data.version)||!Array.isArray(data.runs)||!data.runs.length||!data.runs.every(validRun)||new Set(data.runs.map(r=>r.id)).size!==data.runs.length)throw Error('Invalid Runwear backup');if(!runs.length||confirm('Replace the current run history with '+data.runs.length+' records from this backup?')){runs=data.runs.map(migrate);save();renderHistory();renderPlan();}}catch(e){const message='Could not import this file: '+e.message;$('storageStatus').textContent=message;if($('importStatus'))$('importStatus').textContent=message;}finally{$('fileInput').value='';}};
 $('conditions').addEventListener('input',()=>{$('weatherError').textContent='';if(latestQuery)renderEmptyPlan();});
