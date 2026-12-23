@@ -132,17 +132,93 @@ function renderHistory(){
  $('rows').innerHTML=visible.map(r=>'<tr><td>'+escapeHTML(r.date||('Excel row '+r.sourceRow))+'</td><td><b>'+r.temp+'°F</b> · '+escapeHTML(displayWeather(r))+'<br><span class="muted">'+escapeHTML(r.wind+' mph · '+r.intensity+' · '+r.duration+' min')+'</span></td><td>'+escapeHTML(r.top)+'</td><td>'+escapeHTML(r.bottom)+'</td><td>'+escapeHTML(r.layer)+'</td><td>'+(r.headband?'Yes':'No')+'</td><td>'+escapeHTML(r.gloves)+'<br><span class="muted">'+escapeHTML(handLabels[r.handComfort??'unknown']+(r.gloveSource==='Original note'?' · from note':'')+(r.glovePreference?' · '+r.glovePreference:''))+'</span></td><td>'+escapeHTML(ratingLabels[r.rating])+'</td><td class="note-cell">'+escapeHTML(r.note)+'</td><td><button class="link-button edit-run" type="button" data-id="'+escapeHTML(r.id)+'">Edit</button></td></tr>').join('')||'<tr><td colspan="10">No matching runs.</td></tr>';
  $('rowCount').textContent='Showing '+visible.length+' of '+runs.length+' runs.';$('storageStatus').textContent=storageWarning;
 }
-function options(id,values){$(id).replaceChildren(...[...new Set(values)].sort().map(v=>{let o=document.createElement('option');o.value=v;return o;}));}
+// Log editor controls. Keep this in app.js so the deployed HTML need not change.
+const garmentFields=[
+ {id:'editTop',key:'top',name:'top',list:'tops'},
+ {id:'editBottom',key:'bottom',name:'bottom',list:'bottoms'},
+ {id:'editLayer',key:'layer',name:'extra layer',list:'layers'}
+];
+function makeOption(value,label){const option=document.createElement('option');option.value=value;option.textContent=label;return option;}
+function syncGarmentInput(field,focus=false){
+ const select=$(field.id),input=$(field.id+'Custom');
+ const custom=select.selectedOptions[0]?.dataset.custom==='true';
+ input.hidden=!custom;
+ input.disabled=!custom;
+ input.required=custom;
+ if(custom&&focus)input.focus();
+}
+function setupLogEditor(){
+ // Replace the original datalist text fields with native, phone-friendly selects.
+ for(const field of garmentFields){
+   const input=$(field.id);
+   const label=input.parentElement;
+   const group=document.createElement('div');
+   group.className='field';
+   group.style.cssText='display:grid;gap:5px;align-content:start;min-width:0';
+   label.before(group);
+   group.append(label);
+   input.id=field.id+'Custom';
+   input.removeAttribute('list');
+   input.placeholder='Enter new '+field.name;
+   input.setAttribute('aria-label','New '+field.name);
+   group.append(input);
+   const select=document.createElement('select');
+   select.id=field.id;
+   select.required=true;
+   label.htmlFor=field.id;
+   label.append(select);
+   select.addEventListener('change',()=>syncGarmentInput(field,true));
+   $(field.list)?.remove();
+   syncGarmentInput(field);
+ }
+ // Keep old rating codes valid for backups, but remove them as new choices.
+ $('editHands').querySelector('option[value="mixed"]')?.remove();
+ $('editRating').querySelector('option[value="mixed"]')?.remove();
+}
+function populateGarment(field,current){
+ const select=$(field.id),input=$(field.id+'Custom');
+ const names=[...new Set([...runs.map(r=>r[field.key]),current,...(field.key==='layer'?['None']:[])].filter(v=>typeof v==='string'&&v.trim()))]
+   .sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}));
+ const placeholder=makeOption('','Select '+field.name+'…');
+ placeholder.disabled=true;
+ const add=makeOption('__runwear_custom__','+ Add new '+field.name+'…');
+ add.dataset.custom='true';
+ select.replaceChildren(placeholder,...names.map(name=>makeOption(name,name)),add);
+ select.value=current??'';
+ input.value='';
+ syncGarmentInput(field);
+}
+function garmentValue(field){
+ const select=$(field.id);
+ return (select.selectedOptions[0]?.dataset.custom==='true'?$(field.id+'Custom').value:select.value).trim();
+}
+function setEditorComfort(id,value,isExisting,labels){
+ const select=$(id);
+ select.querySelector('option[data-legacy]')?.remove();
+ // Show a previous nonselectable rating only when editing the run that already has it.
+ // This avoids changing historical feedback when correcting clothing or notes.
+ if(isExisting&&value&&!Array.from(select.options).some(o=>o.value===value)){
+   const previous=makeOption(value,(labels[value]??value)+' (previously recorded)');
+   previous.dataset.legacy='true';
+   select.append(previous);
+ }
+ select.value=value;
+}
 function dateToday(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function openEditor(run){
  if(!run){if(!$('conditions').reportValidity())return;renderPlan();if($('weatherError').textContent)return;}
  const r=run??{...latestQuery,top:latest?.r.top??'',bottom:latest?.r.bottom??'',layer:latest?.r.layer??'None',headband:latest?.r.headband??false,gloves:'Not recorded',handComfort:'unknown',rating:'',note:'',date:dateToday()};
  editing={...r};$('editorTitle').textContent=run?'Edit logged run':'Log this run';
  $('editorConditions').textContent=fmt(r)+' · '+(r.minutes??r.duration)+' min';
- options('tops',runs.map(x=>x.top));options('bottoms',runs.map(x=>x.bottom));options('layers',runs.map(x=>x.layer));
- $('editTop').value=r.top;$('editBottom').value=r.bottom;$('editLayer').value=r.layer;$('editHeadband').value=String(r.headband);$('editGloves').value=r.gloves;$('editHands').value=r.handComfort??'unknown';$('editRating').value=r.rating;$('editNote').value=r.note;$('logDialog').showModal();
+ for(const field of garmentFields)populateGarment(field,r[field.key]);
+ $('editHeadband').value=String(r.headband);
+ $('editGloves').value=r.gloves;
+ setEditorComfort('editHands',r.handComfort??'unknown',!!run,handLabels);
+ setEditorComfort('editRating',r.rating,!!run,ratingLabels);
+ $('editNote').value=r.note;
+ $('logDialog').showModal();
 }
-$('editorForm').addEventListener('submit',e=>{e.preventDefault();let r={...editing,top:$('editTop').value.trim(),bottom:$('editBottom').value.trim(),layer:$('editLayer').value.trim(),headband:$('editHeadband').value==='true',gloves:$('editGloves').value,handComfort:$('editHands').value,rating:$('editRating').value,note:$('editNote').value.trim(),ratingSource:'user reported'};if(r.gloves!==editing.gloves||r.handComfort!==editing.handComfort||!r.id){delete r.glovePreference;r.gloveSource='User reported';}if(!r.id)r.id=globalThis.crypto?.randomUUID?.()??('run-'+Date.now()+'-'+Math.random());if(!validRun(r)){alert('Please enter valid outfit and comfort details.');return;}let index=runs.findIndex(x=>x.id===r.id);if(index<0)runs.push(r);else runs[index]=r;save();$('logDialog').close();renderPlan();selectView('history');});
+$('editorForm').addEventListener('submit',e=>{e.preventDefault();let r={...editing,...Object.fromEntries(garmentFields.map(field=>[field.key,garmentValue(field)])),headband:$('editHeadband').value==='true',gloves:$('editGloves').value,handComfort:$('editHands').value,rating:$('editRating').value,note:$('editNote').value.trim()};if(!r.id||r.rating!==editing.rating)r.ratingSource='user reported';if(r.gloves!==editing.gloves||r.handComfort!==editing.handComfort||!r.id){delete r.glovePreference;r.gloveSource='User reported';}if(!r.id)r.id=globalThis.crypto?.randomUUID?.()??('run-'+Date.now()+'-'+Math.random());if(!validRun(r)){alert('Please enter valid outfit and comfort details.');return;}let index=runs.findIndex(x=>x.id===r.id);if(index<0)runs.push(r);else runs[index]=r;save();$('logDialog').close();renderPlan();selectView('history');});
 function download(content,name,type){let url=URL.createObjectURL(new Blob([content],{type}));let a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const csvCell=x=>'"'+String(x??'').replaceAll('"','""')+'"';
 $('exportJSON').onclick=async()=>{
@@ -161,6 +237,7 @@ $('fileInput').onchange=async()=>{let file=$('fileInput').files[0];if(!file)retu
 $('conditions').addEventListener('submit',e=>{e.preventDefault();renderPlan()});$('planTab').onclick=()=>selectView('plan');$('historyTab').onclick=()=>selectView('history');
 $('newRun').onclick=()=>openEditor(null);$('closeDialog').onclick=()=> $('logDialog').close();$('cancelEditor').onclick=()=> $('logDialog').close();$('search').oninput=renderHistory;$('filter').onchange=renderHistory;
 $('rows').addEventListener('click',e=>{let id=e.target.closest('[data-id]')?.dataset.id;if(id){let r=runs.find(x=>x.id===id);if(r)openEditor(r)}});
+setupLogEditor();
 updateCounts();renderPlan();
 
 if('serviceWorker' in navigator && location.protocol!=='file:'){
