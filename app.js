@@ -100,9 +100,22 @@ function recommend(q,records=runs){
 const fmt=r=>r.temp+'°F · '+displayWeather(r)+' · '+r.wind+' mph wind · '+(r.gust!==null?r.gust+' mph gusts · ':'')+r.light+' · '+r.intensity;
 let latest=null,latestQuery=null,editing=null;
 function matchHTML(n,chosen){let r=n.r;const ratingClass=['too-cold','too-hot','slightly-cold','slightly-warm','mixed'].includes(r.rating)?'warn':r.rating==='unknown'?'unknown':'';return '<article class="match '+(outfitKey(r)===outfitKey(chosen)?'selected':'')+'"><div><div class="temp">'+escapeHTML(r.temp)+'°</div><div class="meta">'+escapeHTML(displayWeather(r))+'</div><div class="meta">'+n.d.toFixed(1)+' distance</div></div><div><strong>'+escapeHTML(r.top+' · '+r.bottom)+'</strong><div class="meta">'+escapeHTML((r.layer==='None'?'No extra layer':r.layer)+' · '+(r.headband?'Headband':'No headband')+' · '+r.intensity+' · '+r.duration+' min')+'</div><div class="meta">'+escapeHTML(r.wind+' mph wind · '+r.light+(r.sourceRow?' · Excel row '+r.sourceRow:''))+'</div><div class="meta">'+escapeHTML('Gloves: '+r.gloves+(r.handComfort&&r.handComfort!=='unknown'?' · '+handLabels[r.handComfort]:'')+(r.glovePreference?' · note: '+r.glovePreference:''))+'</div><details class="score-detail"><summary>Distance breakdown</summary>'+Object.entries(scoreParts(r,latestQuery)).sort((a,b)=>b[1]-a[1]).map(([k,v])=>escapeHTML(k)+' '+v.toFixed(1)).join(' · ')+'</details>'+(r.note?'<div class="note">“'+escapeHTML(r.note)+'”</div>':'')+'</div><div class="rating '+ratingClass+'">'+escapeHTML(ratingLabels[r.rating])+'</div></article>'}
+function renderEmptyPlan(){
+ latest=null;latestQuery=null;
+ $('recConditions').textContent='';
+ $('recBody').innerHTML=runs.length
+  ?'<p class="rec-note">Enter the temperature, wind and duration, then tap Find my outfit.</p>'
+  :'<p class="rec-note">Import your private Runwear history to get personalized outfit recommendations, or enter your run conditions to start logging from scratch.</p><div class="empty-actions"><button class="primary" id="firstImport" type="button">Import run history</button><button class="secondary" id="firstRun" type="button">Log a first run</button></div><p id="importStatus" class="status" role="status"></p>';
+ if(!runs.length){
+  $('firstImport').onclick=()=>$('fileInput').click();
+  $('firstRun').onclick=()=>openEditor(null);
+  $('importStatus').textContent=storageWarning;
+ }
+ $('matches').textContent=runs.length?'Find your outfit to see similar runs.':'No history yet.';
+}
 function renderPlan(){
- if(!$('conditions').checkValidity())return;
- let q=conditions(); if(q.gust!==null&&q.gust<q.wind){$('weatherError').textContent='Gusts should be at least as high as sustained wind.';return;} $('weatherError').textContent='';
+ if(!$('conditions').checkValidity()){renderEmptyPlan();return;}
+ let q=conditions(); if(q.gust!==null&&q.gust<q.wind){renderEmptyPlan();$('weatherError').textContent='Gusts should be at least as high as sustained wind.';return;} $('weatherError').textContent='';
  latestQuery=q;latest=recommend(q);
  $('recConditions').textContent=q.temp+'°F · '+displayWeather(q)+' · '+q.intensity.toLowerCase()+' run · '+q.minutes+' min';
  if(!latest){
@@ -132,93 +145,56 @@ function renderHistory(){
  $('rows').innerHTML=visible.map(r=>'<tr><td>'+escapeHTML(r.date||('Excel row '+r.sourceRow))+'</td><td><b>'+r.temp+'°F</b> · '+escapeHTML(displayWeather(r))+'<br><span class="muted">'+escapeHTML(r.wind+' mph · '+r.intensity+' · '+r.duration+' min')+'</span></td><td>'+escapeHTML(r.top)+'</td><td>'+escapeHTML(r.bottom)+'</td><td>'+escapeHTML(r.layer)+'</td><td>'+(r.headband?'Yes':'No')+'</td><td>'+escapeHTML(r.gloves)+'<br><span class="muted">'+escapeHTML(handLabels[r.handComfort??'unknown']+(r.gloveSource==='Original note'?' · from note':'')+(r.glovePreference?' · '+r.glovePreference:''))+'</span></td><td>'+escapeHTML(ratingLabels[r.rating])+'</td><td class="note-cell">'+escapeHTML(r.note)+'</td><td><button class="link-button edit-run" type="button" data-id="'+escapeHTML(r.id)+'">Edit</button></td></tr>').join('')||'<tr><td colspan="10">No matching runs.</td></tr>';
  $('rowCount').textContent='Showing '+visible.length+' of '+runs.length+' runs.';$('storageStatus').textContent=storageWarning;
 }
-// Log editor controls. Keep this in app.js so the deployed HTML need not change.
-const garmentFields=[
- {id:'editTop',key:'top',name:'top',list:'tops'},
- {id:'editBottom',key:'bottom',name:'bottom',list:'bottoms'},
- {id:'editLayer',key:'layer',name:'extra layer',list:'layers'}
-];
-function makeOption(value,label){const option=document.createElement('option');option.value=value;option.textContent=label;return option;}
-function syncGarmentInput(field,focus=false){
- const select=$(field.id),input=$(field.id+'Custom');
+// Wardrobe choices come from local run history, not the public app code.
+const garmentFields=[['Top','top'],['Bottom','bottom'],['Layer','layer']];
+function makeOption(value,label=value){const o=document.createElement('option');o.value=value;o.textContent=label;return o;}
+function syncCustomGarment(name){
+ const select=$('edit'+name),input=$('custom'+name);
  const custom=select.selectedOptions[0]?.dataset.custom==='true';
- input.hidden=!custom;
- input.disabled=!custom;
- input.required=custom;
- if(custom&&focus)input.focus();
+ input.hidden=!custom;input.disabled=!custom;input.required=custom;
+ if(!custom)input.value='';
 }
-function setupLogEditor(){
- // Replace the original datalist text fields with native, phone-friendly selects.
- for(const field of garmentFields){
-   const input=$(field.id);
-   const label=input.parentElement;
-   const group=document.createElement('div');
-   group.className='field';
-   group.style.cssText='display:grid;gap:5px;align-content:start;min-width:0';
-   label.before(group);
-   group.append(label);
-   input.id=field.id+'Custom';
-   input.removeAttribute('list');
-   input.placeholder='Enter new '+field.name;
-   input.setAttribute('aria-label','New '+field.name);
-   group.append(input);
-   const select=document.createElement('select');
-   select.id=field.id;
-   select.required=true;
-   label.htmlFor=field.id;
-   label.append(select);
-   select.addEventListener('change',()=>syncGarmentInput(field,true));
-   $(field.list)?.remove();
-   syncGarmentInput(field);
- }
- // Keep old rating codes valid for backups, but remove them as new choices.
- $('editHands').querySelector('option[value="mixed"]')?.remove();
- $('editRating').querySelector('option[value="mixed"]')?.remove();
+function garmentOptions(name,values,current){
+ const select=$('edit'+name),input=$('custom'+name);
+ const items=[...new Set([...values,current].filter(v=>typeof v==='string'&&v.trim()))].sort((a,b)=>a.localeCompare(b));
+ if(name==='Layer'&&items.includes('None')){items.splice(items.indexOf('None'),1);items.unshift('None');}
+ const placeholder=makeOption('','Choose an option');placeholder.disabled=true;
+ // Choose a special value that cannot collide with an existing garment.
+ let customValue='__new__';while(items.includes(customValue))customValue+='_';
+ const add=makeOption(customValue,'Add new…');add.dataset.custom='true';
+ select.replaceChildren(placeholder,...items.map(v=>makeOption(v)),add);
+ select.value=current||'';
+ input.value='';syncCustomGarment(name);
 }
-function populateGarment(field,current){
- const select=$(field.id),input=$(field.id+'Custom');
- const names=[...new Set([...runs.map(r=>r[field.key]),current,...(field.key==='layer'?['None']:[])].filter(v=>typeof v==='string'&&v.trim()))]
-   .sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}));
- const placeholder=makeOption('','Select '+field.name+'…');
- placeholder.disabled=true;
- const add=makeOption('__runwear_custom__','+ Add new '+field.name+'…');
- add.dataset.custom='true';
- select.replaceChildren(placeholder,...names.map(name=>makeOption(name,name)),add);
- select.value=current??'';
- input.value='';
- syncGarmentInput(field);
+function garmentValue(name){
+ const select=$('edit'+name);
+ return (select.selectedOptions[0]?.dataset.custom==='true'?$('custom'+name).value:select.value).trim();
 }
-function garmentValue(field){
- const select=$(field.id);
- return (select.selectedOptions[0]?.dataset.custom==='true'?$(field.id+'Custom').value:select.value).trim();
+for(const [name] of garmentFields){
+ $('edit'+name).addEventListener('change',()=>{
+  syncCustomGarment(name);
+  if(!$('custom'+name).hidden)$('custom'+name).focus();
+ });
 }
-function setEditorComfort(id,value,isExisting,labels){
+// Retain historical mixed ratings without offering them on new runs.
+function setComfort(id,value){
  const select=$(id);
- select.querySelector('option[data-legacy]')?.remove();
- // Show a previous nonselectable rating only when editing the run that already has it.
- // This avoids changing historical feedback when correcting clothing or notes.
- if(isExisting&&value&&!Array.from(select.options).some(o=>o.value===value)){
-   const previous=makeOption(value,(labels[value]??value)+' (previously recorded)');
-   previous.dataset.legacy='true';
-   select.append(previous);
+ select.querySelectorAll('[data-historical]').forEach(o=>o.remove());
+ if(value==='mixed'){
+  const old=makeOption('mixed','Mixed (historical entry)');old.dataset.historical='true';select.append(old);
  }
  select.value=value;
 }
 function dateToday(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function openEditor(run){
- if(!run){if(!$('conditions').reportValidity())return;renderPlan();if($('weatherError').textContent)return;}
+ if(!run){if(!$('conditions').checkValidity()){selectView('plan');$('conditions').reportValidity();return;}renderPlan();if($('weatherError').textContent){selectView('plan');return;}}
  const r=run??{...latestQuery,top:latest?.r.top??'',bottom:latest?.r.bottom??'',layer:latest?.r.layer??'None',headband:latest?.r.headband??false,gloves:'Not recorded',handComfort:'unknown',rating:'',note:'',date:dateToday()};
  editing={...r};$('editorTitle').textContent=run?'Edit logged run':'Log this run';
  $('editorConditions').textContent=fmt(r)+' · '+(r.minutes??r.duration)+' min';
- for(const field of garmentFields)populateGarment(field,r[field.key]);
- $('editHeadband').value=String(r.headband);
- $('editGloves').value=r.gloves;
- setEditorComfort('editHands',r.handComfort??'unknown',!!run,handLabels);
- setEditorComfort('editRating',r.rating,!!run,ratingLabels);
- $('editNote').value=r.note;
- $('logDialog').showModal();
+ for(const [name,key] of garmentFields)garmentOptions(name,runs.map(x=>x[key]).concat(key==='layer'?['None']:[]),r[key]);
+ $('editHeadband').value=String(r.headband);$('editGloves').value=r.gloves;setComfort('editHands',r.handComfort??'unknown');setComfort('editRating',r.rating);$('editNote').value=r.note;$('logDialog').showModal();
 }
-$('editorForm').addEventListener('submit',e=>{e.preventDefault();let r={...editing,...Object.fromEntries(garmentFields.map(field=>[field.key,garmentValue(field)])),headband:$('editHeadband').value==='true',gloves:$('editGloves').value,handComfort:$('editHands').value,rating:$('editRating').value,note:$('editNote').value.trim()};if(!r.id||r.rating!==editing.rating)r.ratingSource='user reported';if(r.gloves!==editing.gloves||r.handComfort!==editing.handComfort||!r.id){delete r.glovePreference;r.gloveSource='User reported';}if(!r.id)r.id=globalThis.crypto?.randomUUID?.()??('run-'+Date.now()+'-'+Math.random());if(!validRun(r)){alert('Please enter valid outfit and comfort details.');return;}let index=runs.findIndex(x=>x.id===r.id);if(index<0)runs.push(r);else runs[index]=r;save();$('logDialog').close();renderPlan();selectView('history');});
+$('editorForm').addEventListener('submit',e=>{e.preventDefault();let r={...editing,top:garmentValue('Top'),bottom:garmentValue('Bottom'),layer:garmentValue('Layer'),headband:$('editHeadband').value==='true',gloves:$('editGloves').value,handComfort:$('editHands').value,rating:$('editRating').value,note:$('editNote').value.trim(),ratingSource:'user reported'};if(r.gloves!==editing.gloves||r.handComfort!==editing.handComfort||!r.id){delete r.glovePreference;r.gloveSource='User reported';}if(!r.id)r.id=globalThis.crypto?.randomUUID?.()??('run-'+Date.now()+'-'+Math.random());if(!validRun(r)){alert('Please enter valid outfit and comfort details.');return;}let index=runs.findIndex(x=>x.id===r.id);if(index<0)runs.push(r);else runs[index]=r;save();$('logDialog').close();renderPlan();selectView('history');});
 function download(content,name,type){let url=URL.createObjectURL(new Blob([content],{type}));let a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const csvCell=x=>'"'+String(x??'').replaceAll('"','""')+'"';
 $('exportJSON').onclick=async()=>{
@@ -234,10 +210,10 @@ $('exportJSON').onclick=async()=>{
 $('exportCSV').onclick=()=>{const keys=['id','sourceRow','date','temp','feels','wind','gust','sky','precip','humidity','light','duration','minutes','intensity','top','bottom','layer','headband','gloves','handComfort','glovePreference','gloveSource','rating','ratingSource','note'];download([keys.join(','),...runs.map(r=>keys.map(k=>csvCell(r[k])).join(','))].join('\r\n'),'runwear-log.csv','text/csv;charset=utf-8')};
 $('importJSON').onclick=()=>$('fileInput').click();
 $('fileInput').onchange=async()=>{let file=$('fileInput').files[0];if(!file)return;try{let data=JSON.parse(await file.text());if(![1,2].includes(data.version)||!Array.isArray(data.runs)||!data.runs.length||!data.runs.every(validRun)||new Set(data.runs.map(r=>r.id)).size!==data.runs.length)throw Error('Invalid Runwear backup');if(!runs.length||confirm('Replace the current run history with '+data.runs.length+' records from this backup?')){runs=data.runs.map(migrate);save();renderHistory();renderPlan();}}catch(e){const message='Could not import this file: '+e.message;$('storageStatus').textContent=message;if($('importStatus'))$('importStatus').textContent=message;}finally{$('fileInput').value='';}};
+$('conditions').addEventListener('input',()=>{$('weatherError').textContent='';if(latestQuery)renderEmptyPlan();});
 $('conditions').addEventListener('submit',e=>{e.preventDefault();renderPlan()});$('planTab').onclick=()=>selectView('plan');$('historyTab').onclick=()=>selectView('history');
 $('newRun').onclick=()=>openEditor(null);$('closeDialog').onclick=()=> $('logDialog').close();$('cancelEditor').onclick=()=> $('logDialog').close();$('search').oninput=renderHistory;$('filter').onchange=renderHistory;
 $('rows').addEventListener('click',e=>{let id=e.target.closest('[data-id]')?.dataset.id;if(id){let r=runs.find(x=>x.id===id);if(r)openEditor(r)}});
-setupLogEditor();
 updateCounts();renderPlan();
 
 if('serviceWorker' in navigator && location.protocol!=='file:'){
