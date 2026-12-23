@@ -1,5 +1,5 @@
 // Bump this version when deploying a change, so old cached app files are replaced.
-const VERSION = '2026-12-23-2';
+const VERSION = '2026-12-23-1';
 const PREFIX = 'runwear-pwa:' + self.registration.scope + ':';
 const CACHE = PREFIX + VERSION;
 const ROOT = self.registration.scope;
