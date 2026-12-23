@@ -1,12 +1,11 @@
 # Runwear — standalone iPhone web app
 
 Runwear is a static, installable progressive web app (PWA). It uses the V2
-recommendation model, including glove evidence, and requires no ChatGPT,
-OpenAI API, app account, subscription, database, or build tools.
+recommendation model, including glove evidence, and requires subscription, database, or build tools.
 
-## 2. Install on iPhone
+## 1. Install on iPhone
 
-1. Save your separate **Runwear-private-history.json** file to iCloud Drive
+1. Save a separate **Runwear-private-history.json** file to iCloud Drive
    via Files. If you have added runs or corrected them in V2 since it was
    created, export a current JSON backup in V2 instead. That newer backup
    is the one to use.
@@ -21,14 +20,7 @@ OpenAI API, app account, subscription, database, or build tools.
 7. Allow the first online launch to finish caching the app. Then you can
    open Runwear offline, for example in airplane mode.
 
-Import the data after installing and opening the Home Screen app, rather
-than importing only in Safari. Browser tabs and installed web apps may
-have separate storage.
-
-Apple's guide:
-https://support.apple.com/guide/iphone/iphea86e5236/ios
-
-## 3. Back up and maintain your log
+## 2. Back up and maintain your log
 
 - New records and edits are stored on the device in localStorage.
 - Use **Run log → Backup JSON** periodically. If your device offers a
@@ -46,7 +38,7 @@ https://support.apple.com/guide/iphone/iphea86e5236/ios
 - The site code is public; do not commit backup files, original logs, or
   HTML containing your embedded logs.
 
-## 4. Future upgrades
+## 3. Future upgrades
 
 The app source is plain HTML, CSS and JavaScript:
 
